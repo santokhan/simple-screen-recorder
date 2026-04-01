@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Simple Screen Recorder</title>
+    <title>Screen Recorder</title>
 
     <style>
         * {
@@ -169,15 +169,31 @@
 
         startBtn.onclick = async () => {
             try {
-                stream = await navigator.mediaDevices.getDisplayMedia({
+                // 1. Get screen (video + optional system audio)
+                const displayStream = await navigator.mediaDevices.getDisplayMedia({
                     video: true,
-                    audio: true
+                    audio: true // may capture system audio depending on browser
                 });
 
-                video.srcObject = stream;
+                // 2. Get microphone audio
+                const micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: true,
+                    video: false
+                });
+
+                // 3. Combine tracks
+                const tracks = [
+                    ...displayStream.getVideoTracks(),
+                    ...displayStream.getAudioTracks(),
+                    ...micStream.getAudioTracks()
+                ];
+
+                const combinedStream = new MediaStream(tracks);
+
+                video.srcObject = displayStream;
 
                 recordedChunks = [];
-                mediaRecorder = new MediaRecorder(stream);
+                mediaRecorder = new MediaRecorder(combinedStream);
 
                 mediaRecorder.ondataavailable = (e) => {
                     if (e.data.size > 0) recordedChunks.push(e.data);
@@ -202,6 +218,13 @@
                 setRecordingState(true);
                 setDownloadState(false);
                 status.innerText = "Recording in progress...";
+
+                // Store streams so we can stop later
+                stream = {
+                    displayStream,
+                    micStream,
+                    combinedStream
+                };
 
             } catch (err) {
                 console.error(err);
