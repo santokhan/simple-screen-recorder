@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
@@ -120,128 +120,160 @@
         </div>
 
         <div class="controls">
-            <button id="startBtn">Start Recording</button>
+            <button id="chooseBtn">Choose Screen</button>
+            <button id="startBtn" hidden>Start Recording</button>
             <button id="stopBtn" disabled>Stop Recording</button>
             <a id="downloadBtn" class="download-btn disabled" aria-disabled="true"
-                download="screen-recording.webm">Download Recording</a>
+                download="screen-recording.webm">Download
+                Recording</a>
         </div>
 
-        <div class="status" id="status">
-            Ready to record
-        </div>
+        <div class="status" id="status">Ready to record</div>
     </div>
 
     <script>
-        let mediaRecorder;
-        let recordedChunks = [];
-        let stream;
+        let mediaRecorder
+        let recordedChunks = []
+        let stream
+        let displayStream
+        let micStream
 
-        const video = document.getElementById("video");
-        const startBtn = document.getElementById("startBtn");
-        const stopBtn = document.getElementById("stopBtn");
-        const downloadBtn = document.getElementById("downloadBtn");
-        const status = document.getElementById("status");
+        const video = document.getElementById('video')
+        const chooseBtn = document.getElementById('chooseBtn')
+        const startBtn = document.getElementById('startBtn')
+        const stopBtn = document.getElementById('stopBtn')
+        const downloadBtn = document.getElementById('downloadBtn')
+        const status = document.getElementById('status')
 
-        const setRecordingState = (isRecording) => {
-            startBtn.disabled = isRecording;
-            stopBtn.disabled = !isRecording;
-        };
+        const setRecordingState = isRecording => {
+            startBtn.disabled = isRecording
+            stopBtn.disabled = !isRecording
+        }
 
-        let downloadUrl;
+        let downloadUrl
         const setDownloadState = (ready, url) => {
             if (downloadUrl && downloadUrl !== url) {
-                URL.revokeObjectURL(downloadUrl);
-                downloadUrl = null;
+                URL.revokeObjectURL(downloadUrl)
+                downloadUrl = null
             }
 
             if (ready && url) {
-                downloadUrl = url;
-                downloadBtn.classList.remove("disabled");
-                downloadBtn.removeAttribute("aria-disabled");
-                downloadBtn.href = url;
+                downloadUrl = url
+                downloadBtn.classList.remove('disabled')
+                downloadBtn.removeAttribute('aria-disabled')
+                downloadBtn.href = url
             } else {
-                downloadBtn.classList.add("disabled");
-                downloadBtn.setAttribute("aria-disabled", "true");
-                downloadBtn.removeAttribute("href");
+                downloadBtn.classList.add('disabled')
+                downloadBtn.setAttribute('aria-disabled', 'true')
+                downloadBtn.removeAttribute('href')
             }
-        };
-        setDownloadState(false);
+        }
+        setDownloadState(false)
+
+        chooseBtn.onclick = async () => {
+            try {
+                // 1. Get screen (video + optional system audio)
+                displayStream = await navigator.mediaDevices.getDisplayMedia({
+                    video: true,
+                    audio: true // may capture system audio depending on browser
+                })
+
+                // 2. Get microphone audio
+                micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: true,
+                    video: false
+                })
+
+                // Show/Hide buttons
+                startBtn.hidden = false
+                chooseBtn.hidden = true
+            } catch (error) {
+                displayStream?.getTracks().forEach(track => track.stop())
+                status.innerText = 'Could not access the screen or microphone. Check permissions and try again.'
+            }
+        }
+
+        let audioContext
 
         startBtn.onclick = async () => {
             try {
-                // 1. Get screen (video + optional system audio)
-                const displayStream = await navigator.mediaDevices.getDisplayMedia({
-                    video: true,
-                    audio: true // may capture system audio depending on browser
-                });
-
-                // 2. Get microphone audio
-                const micStream = await navigator.mediaDevices.getUserMedia({
-                    audio: true,
-                    video: false
-                });
-
-                // 3. Combine tracks
-                const tracks = [
+                if (!micStream.getAudioTracks().some(track => track.readyState === 'live')) {
+                    status.innerText = 'Microphone unavailable. Choose a screen again and allow microphone access.'
+                    startBtn.hidden = true
+                    chooseBtn.hidden = false
+                    displayStream.getTracks().forEach(track => track.stop())
+                    return
+                }
+                audioContext = new AudioContext()
+                await audioContext.resume()
+                const audioMix = audioContext.createMediaStreamDestination()
+                for (const source of [displayStream, micStream]) {
+                    if (source.getAudioTracks().some(track => track.readyState === 'live')) {
+                        audioContext.createMediaStreamSource(source).connect(audioMix)
+                    }
+                }
+                const combinedStream = new MediaStream([
                     ...displayStream.getVideoTracks(),
-                    ...displayStream.getAudioTracks(),
-                    ...micStream.getAudioTracks()
-                ];
+                    ...audioMix.stream.getAudioTracks()
+                ])
+                video.srcObject = combinedStream
+                // Don't play captured audio through the speakers while the mic is
+                // recording; that can feed the voice back into the recording.
+                video.muted = true
 
-                const combinedStream = new MediaStream(tracks);
+                recordedChunks = []
+                mediaRecorder = new MediaRecorder(combinedStream)
 
-                video.srcObject = displayStream;
-
-                recordedChunks = [];
-                mediaRecorder = new MediaRecorder(combinedStream);
-
-                mediaRecorder.ondataavailable = (e) => {
-                    if (e.data.size > 0) recordedChunks.push(e.data);
-                };
+                mediaRecorder.ondataavailable = e => {
+                    if (e.data.size > 0) recordedChunks.push(e.data)
+                }
 
                 mediaRecorder.onstop = () => {
-                    const blob = new Blob(recordedChunks, { type: "video/webm" });
-                    const url = URL.createObjectURL(blob);
+                    const blob = new Blob(recordedChunks, { type: 'video/webm' })
+                    const url = URL.createObjectURL(blob)
 
-                    video.srcObject = null;
-                    video.src = url;
-                    video.controls = true;
+                    video.srcObject = null
+                    video.src = url
+                    video.muted = false
+                    video.controls = true
 
-                    status.innerText = "Recording complete. Right-click video to download.";
-                    setRecordingState(false);
-                    setDownloadState(true, url);
-                    downloadBtn.download = "screen-recording.webm";
-                };
+                    status.innerText =
+                        'Recording complete. Right-click video to download.'
+                    setRecordingState(false)
+                    setDownloadState(true, url)
+                    downloadBtn.download = 'screen-recording.webm'
+                }
 
-                mediaRecorder.start();
+                mediaRecorder.start()
 
-                setRecordingState(true);
-                setDownloadState(false);
-                status.innerText = "Recording in progress...";
+                setRecordingState(true)
+                setDownloadState(false)
+                status.innerText = displayStream.getAudioTracks().length
+                    ? 'Recording microphone and shared audio...'
+                    : 'Recording microphone. No shared audio was provided.'
 
                 // Store streams so we can stop later
                 stream = {
                     displayStream,
                     micStream,
                     combinedStream
-                };
-
+                }
             } catch (err) {
-                console.error(err);
-                status.innerText = "Permission denied or error occurred.";
+                console.error(err)
+                status.innerText = 'Permission denied or error occurred.'
             }
-        };
+        }
 
         stopBtn.onclick = () => {
-            if (!mediaRecorder || mediaRecorder.state === "inactive") return;
+            if (!mediaRecorder || mediaRecorder.state === 'inactive') return
 
-            mediaRecorder.stop();
-            stream.getTracks().forEach(track => track.stop());
-            stopBtn.disabled = true;
-            status.innerText = "Processing video...";
-        };
+            mediaRecorder.stop()
+            Object.values(stream).forEach(source => source.getTracks().forEach(track => track.stop()))
+            audioContext.close()
+            stopBtn.disabled = true
+            status.innerText = 'Processing video...'
+        }
     </script>
-
 </body>
 
 </html>
